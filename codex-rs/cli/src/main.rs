@@ -769,6 +769,15 @@ fn run_execpolicycheck(cmd: ExecPolicyCheckCommand) -> anyhow::Result<()> {
     cmd.run()
 }
 
+fn inherit_exec_root_options(exec_cli: &mut ExecCli, interactive: &TuiCli) {
+    exec_cli
+        .shared
+        .inherit_exec_root_options(&interactive.shared);
+    if exec_cli.approval_policy.is_none() {
+        exec_cli.approval_policy = interactive.approval_policy;
+    }
+}
+
 async fn run_session_archive_cli_command(
     action: codex_tui::SessionArchiveAction,
     cmd: SessionArchiveCommand,
@@ -940,9 +949,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                 root_remote_auth_token_env.as_deref(),
                 "exec",
             )?;
-            exec_cli
-                .shared
-                .inherit_exec_root_options(&interactive.shared);
+            inherit_exec_root_options(&mut exec_cli, &interactive);
             exec_cli.strict_config |= root_strict_config;
             prepend_config_flags(
                 &mut exec_cli.config_overrides,
@@ -960,9 +967,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                 "review",
             )?;
             let mut exec_cli = ExecCli::try_parse_from(["codex", "exec"])?;
-            exec_cli
-                .shared
-                .inherit_exec_root_options(&interactive.shared);
+            inherit_exec_root_options(&mut exec_cli, &interactive);
             exec_cli.command = Some(ExecCommand::Review(review_args));
             exec_cli.strict_config = strict_config || root_strict_config;
             prepend_config_flags(
@@ -2560,6 +2565,57 @@ mod tests {
         assert!(
             MultitoolCli::try_parse_from(["codex", "--profile", "nested/work", "resume"]).is_err()
         );
+    }
+
+    fn exec_from_args_with_root_options(args: &[&str]) -> codex_exec::Cli {
+        let cli = MultitoolCli::try_parse_from(args).expect("parse should succeed");
+        let MultitoolCli {
+            interactive,
+            subcommand,
+            config_overrides: _,
+            feature_toggles: _,
+            remote: _,
+        } = cli;
+        let Some(Subcommand::Exec(mut exec)) = subcommand else {
+            panic!("expected exec subcommand");
+        };
+
+        inherit_exec_root_options(&mut exec, &interactive);
+        exec
+    }
+
+    #[test]
+    fn exec_inherits_root_approval_policy() {
+        let exec = exec_from_args_with_root_options(&[
+            "codex",
+            "--ask-for-approval",
+            "on-request",
+            "exec",
+            "summarize",
+        ]);
+
+        assert!(matches!(
+            exec.approval_policy,
+            Some(codex_utils_cli::ApprovalModeCliArg::OnRequest)
+        ));
+    }
+
+    #[test]
+    fn exec_scoped_approval_policy_overrides_root() {
+        let exec = exec_from_args_with_root_options(&[
+            "codex",
+            "--ask-for-approval",
+            "never",
+            "exec",
+            "--ask-for-approval",
+            "on-request",
+            "summarize",
+        ]);
+
+        assert!(matches!(
+            exec.approval_policy,
+            Some(codex_utils_cli::ApprovalModeCliArg::OnRequest)
+        ));
     }
 
     #[test]
