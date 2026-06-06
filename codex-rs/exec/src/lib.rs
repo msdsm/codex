@@ -251,6 +251,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         ignore_user_config,
         ignore_rules,
         removed_full_auto,
+        approval_policy,
         color,
         last_message_file,
         json: json_mode,
@@ -403,12 +404,14 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         None // No model specified, will use the default.
     };
 
+    let explicit_approval_policy = approval_policy.map(Into::into);
     let overrides = ConfigOverrides {
         model,
         review_model: None,
         // Default to never ask for approvals in headless mode. Rebuild below if
-        // the fully resolved reviewer is AutoReview.
-        approval_policy: Some(AskForApproval::Never),
+        // the fully resolved reviewer is AutoReview and the policy is not an
+        // explicit CLI override.
+        approval_policy: Some(explicit_approval_policy.unwrap_or(AskForApproval::Never)),
         approvals_reviewer: None,
         sandbox_mode,
         permission_profile: None,
@@ -444,7 +447,9 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     };
     let config = build_exec_config(
         overrides,
-        dangerously_bypass_approvals_and_sandbox || removed_full_auto,
+        dangerously_bypass_approvals_and_sandbox
+            || removed_full_auto
+            || explicit_approval_policy.is_some(),
         build_config,
     )
     .await?;
